@@ -1,51 +1,7 @@
-<!DOCTYPE html>
-<html lang="en">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>LOIS — Reviews</title>
-    <link rel="stylesheet" href="style.css">
-</head>
-<body>
-
-<nav>
-    <a class="logo" href="index.html">LOIS</a>
-
-    <div class="nav-links">
-        <a href="interpreter.html">Interpreter</a>
-        <a href="tutorial.html">Tutorial</a>
-        <a href="reviews.html">Reviews</a>
-    </div>
-</nav>
-
-<main class="hero">
-    <h1>Reviews</h1>
-
-    <p class="tagline">
-        Tell us what you think about LOIS.
-    </p>
-
-    <form id="review-form">
-        <textarea
-            id="review"
-            maxlength="1000"
-            placeholder="Write your review..."
-            required
-        ></textarea>
-
-        <button type="submit" class="button" id="submit-review">
-            Submit Review
-        </button>
-
-        <p id="review-status"></p>
-    </form>
-
-    <div id="reviews">
-        <p>Loading reviews...</p>
-    </div>
-</main>
-
-<script src="reviews.js"></script>
-
-</body>
-</html>
+<!doctype html><html lang="en"><head><title>LOIS Reviews &amp; Feedback — Programming Language</title>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="description" content="Share feedback about LOIS (Language Orienting ItSelf), the experimental readable programming language. Help improve the project.">
+<meta name="robots" content="index,follow"><link rel="canonical" href="https://viral-code-x.github.io/lois/reviews.html"><link rel="icon" href="favicon.svg"><link rel="stylesheet" href="style.css"></head><body>
+<nav class="site-nav"><a class="logo" href="index.html">LOIS<span>.</span></a><div class="nav-links"><a href="index.html">Home</a><a href="interpreter.html">Try Online</a><a href="download.html">Download</a><a href="tutorial.html">Tutorial</a><a href="reviews.html">Reviews</a><a href="https://github.com/viral-code-x/lois">GitHub ↗</a></div></nav>
+<main class="reviews-page"><header><p class="eyebrow">COMMUNITY / FEEDBACK</p><h1>Reviews &amp; feedback.</h1><p>Tell us what works, what feels confusing, and what should improve in LOIS.</p></header>
+<form id="review-form"><textarea id="review" maxlength="1000" placeholder="Write your review..." required></textarea><button type="submit" class="button" id="submit-review">Submit feedback</button><p id="review-status" aria-live="polite"></p></form><div id="reviews"><p>Loading reviews...</p></div></main><footer>LOIS — Language Orienting ItSelf</footer><script src="reviews.js"></script></body></html>

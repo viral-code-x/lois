@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://viral-code-x.github.io/lois/sitemap.xml
