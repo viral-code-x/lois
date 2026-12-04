@@ -2,10 +2,19 @@ name: Build LOIS Windows Package
 
 on:
   workflow_dispatch:
+    inputs:
+      publish_release:
+        description: Publish the ZIP as a public GitHub Release asset
+        required: true
+        default: false
+        type: boolean
+      release_tag:
+        description: Release tag to create
+        required: true
+        default: v0.1.0-demo
+        type: string
   push:
-    branches:
-      - main
-      - website-overhaul
+    branches: [main, website-overhaul]
     paths:
       - "src/**"
       - "CMakeLists.txt"
@@ -14,17 +23,15 @@ on:
       - ".github/workflows/build-windows-package.yml"
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build-windows:
     name: Build and Package LOIS for Windows
     runs-on: windows-2022
-
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-
       - name: Set up MinGW-w64
         uses: msys2/setup-msys2@v2
         with:
@@ -34,80 +41,46 @@ jobs:
             mingw-w64-x86_64-gcc
             mingw-w64-x86_64-cmake
             mingw-w64-x86_64-ninja
-
       - name: Configure LOIS
         shell: msys2 {0}
         run: |
           cmake -S . -B build -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_EXE_LINKER_FLAGS="-static"
-
       - name: Compile LOIS
         shell: msys2 {0}
         run: cmake --build build --parallel
-
       - name: Test Windows interpreter
         shell: pwsh
         run: |
           @'
           output is LOIS_WINDOWS_PACKAGE_OK
           '@ | Set-Content -Encoding ascii package-test.is
-
           $result = & ".\build\lois.exe" ".\package-test.is" 2>&1
           $exitCode = $LASTEXITCODE
-
           Write-Host ($result | Out-String)
-
-          if ($exitCode -ne 0) {
-              throw "LOIS exited with code $exitCode"
-          }
-
-          if (($result | Out-String) -notmatch "LOIS_WINDOWS_PACKAGE_OK") {
-              throw "LOIS smoke test did not produce the expected output."
-          }
-
+          if ($exitCode -ne 0) { throw "LOIS exited with code $exitCode" }
+          if (($result | Out-String) -notmatch "LOIS_WINDOWS_PACKAGE_OK") { throw "LOIS smoke test failed." }
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-
       - name: Generate Windows icon
         shell: pwsh
         run: |
           python -m pip install Pillow
-
           @'
           from PIL import Image
-
           image = Image.open("LOIS LOGO.png").convert("RGBA")
-          image.save(
-              "LOIS.ico",
-              format="ICO",
-              sizes=[
-                  (16, 16),
-                  (24, 24),
-                  (32, 32),
-                  (48, 48),
-                  (64, 64),
-                  (128, 128),
-                  (256, 256),
-              ],
-          )
+          image.save("LOIS.ico", format="ICO", sizes=[(16,16),(24,24),(32,32),(48,48),(64,64),(128,128),(256,256)])
           '@ | Set-Content -Encoding utf8 create_icon.py
-
           python create_icon.py
-
-          if (-not (Test-Path "LOIS.ico")) {
-              throw "Icon generation failed."
-          }
-
+          if (-not (Test-Path "LOIS.ico")) { throw "Icon generation failed." }
       - name: Assemble Windows ZIP
         shell: pwsh
         run: |
           $package = "dist/LOIS-Windows-x64"
-
           New-Item -ItemType Directory -Force -Path $package | Out-Null
-
           Copy-Item "build/lois.exe" "$package/lois.exe"
           Copy-Item "LOIS.ico" "$package/LOIS.ico"
           Copy-Item "packaging/windows/install.ps1" "$package/install.ps1"
@@ -115,19 +88,25 @@ jobs:
           Copy-Item "packaging/windows/install.bat" "$package/install.bat"
           Copy-Item "packaging/windows/uninstall.bat" "$package/uninstall.bat"
           Copy-Item "packaging/windows/README.txt" "$package/README.txt"
-
-          Compress-Archive `
-            -Path "$package/*" `
-            -DestinationPath "dist/LOIS-Windows-x64.zip" `
-            -CompressionLevel Optimal
-
-          Get-Item "dist/LOIS-Windows-x64.zip" |
-            Select-Object Name, Length
-
-      - name: Upload Windows ZIP
+          Compress-Archive -Path "$package/*" -DestinationPath "dist/LOIS-Windows-x64.zip" -CompressionLevel Optimal
+          Get-Item "dist/LOIS-Windows-x64.zip" | Select-Object Name, Length
+      - name: Upload Windows ZIP artifact
         uses: actions/upload-artifact@v4
         with:
           name: LOIS-Windows-x64
           path: dist/LOIS-Windows-x64.zip
           if-no-files-found: error
           retention-days: 30
+      - name: Publish ZIP as a GitHub Release asset
+        if: github.event_name == 'workflow_dispatch' && inputs.publish_release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.release_tag }}
+          name: LOIS Demo ${{ inputs.release_tag }}
+          body: |
+            Official LOIS Windows x64 package.
+            Download LOIS-Windows-x64.zip, extract it, and run install.bat.
+          files: dist/LOIS-Windows-x64.zip
+          make_latest: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
