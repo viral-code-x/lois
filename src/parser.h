@@ -14,6 +14,8 @@ typedef enum
     EXPR_UNARY,
     EXPR_CALL,
     EXPR_INDEX,
+    EXPR_MEMBER,
+    EXPR_METHOD_CALL,
     EXPR_CONDITIONAL,
     EXPR_COMPARE_CHAIN
 } ExprType;
@@ -60,6 +62,10 @@ typedef enum
     STMT_REPEAT,
     STMT_FUNCTION,
     STMT_FUNCTION_CALL,
+    STMT_CLASS,
+    STMT_PARENT_CONSTRUCTOR,
+    STMT_METHOD_CALL,
+    STMT_SET_ADD,
     STMT_RETURN,
     STMT_STOP,
     STMT_SKIP
@@ -74,6 +80,16 @@ typedef enum
 } IfChainKind;
 
 typedef struct Statement Statement;
+typedef struct OOPMethod OOPMethod;
+
+struct OOPMethod
+{
+    char *name;
+    char **parameters;
+    int parameter_count;
+    Statement *body;
+    OOPMethod *next;
+};
 
 struct Statement
 {
@@ -81,6 +97,22 @@ struct Statement
 
     char *name;
     char *extra;
+
+    /* Native class declarations. */
+    char *parent_class;
+
+    char **attributes;
+    int attribute_count;
+
+    char **class_attribute_names;
+    Expr **class_attribute_values;
+    int class_attribute_count;
+
+    char **constructor_parameters;
+    int constructor_parameter_count;
+    Statement *constructor_body;
+
+    OOPMethod *methods;
 
     /* for-loop variable */
     char *loop_variable;

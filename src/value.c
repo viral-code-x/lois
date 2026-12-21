@@ -5,6 +5,23 @@
 #include <stdint.h>
 #include <string.h>
 
+static ValueObject *object_registry = NULL;
+
+static char *value_copy_name(const char *text)
+{
+    if (!text)
+        return NULL;
+
+    size_t length = strlen(text);
+    char *copy = malloc(length + 1);
+
+    if (!copy)
+        return NULL;
+
+    memcpy(copy, text, length + 1);
+    return copy;
+}
+
 int value_string_try(const char *text, Value *out)
 {
     if (!out)
@@ -25,6 +42,7 @@ int value_string_try(const char *text, Value *out)
 
     out->type = VALUE_STRING;
     out->string = copy;
+    out->object = NULL;
     return 1;
 }
 
@@ -41,6 +59,7 @@ Value value_number(double number)
 
     value.type = VALUE_NUMBER;
     value.number = number;
+    value.object = NULL;
     value.is_radians = 0;
     value.string = NULL;
     value.set.items = NULL;
@@ -56,6 +75,7 @@ Value value_bool(int boolean)
 
     value.type = VALUE_BOOL;
     value.number = boolean ? 1 : 0;
+    value.object = NULL;
     value.is_radians = 0;
     value.string = NULL;
     value.set.items = NULL;
@@ -73,6 +93,7 @@ Value value_set(void)
     value.string = NULL;
     value.number = 0;
     value.is_radians = 0;
+    value.object = NULL;
 
     value.set.items = NULL;
     value.set.count = 0;
@@ -89,12 +110,148 @@ Value value_none(void)
     value.string = NULL;
     value.number = 0;
     value.is_radians = 0;
+    value.object = NULL;
 
     value.set.items = NULL;
     value.set.count = 0;
     value.set.capacity = 0;
 
     return value;
+}
+
+Value value_object(ValueObject *object)
+{
+    Value value = value_none();
+    value.type = VALUE_OBJECT;
+    value.object = object;
+    return value;
+}
+
+ValueObject *value_object_create(const char *class_name)
+{
+    if (!class_name || !class_name[0])
+        return NULL;
+
+    ValueObject *object = calloc(1, sizeof(ValueObject));
+
+    if (!object)
+        return NULL;
+
+    object->class_name = value_copy_name(class_name);
+
+    if (!object->class_name)
+    {
+        free(object);
+        return NULL;
+    }
+
+    object->next = object_registry;
+    object_registry = object;
+
+    return object;
+}
+
+Value *value_object_get(ValueObject *object, const char *name)
+{
+    if (!object || !name)
+        return NULL;
+
+    for (int i = 0; i < object->member_count; i++)
+    {
+        if (strcmp(object->members[i].name, name) == 0)
+            return &object->members[i].value;
+    }
+
+    return NULL;
+}
+
+int value_object_set(ValueObject *object, const char *name, Value *item)
+{
+    if (!object || !name || !name[0] || !item)
+        return 0;
+
+    Value *existing = value_object_get(object, name);
+
+    if (existing)
+    {
+        value_free(existing);
+        *existing = *item;
+        *item = value_none();
+        return 1;
+    }
+
+    if (object->member_count == INT_MAX)
+        return 0;
+
+    char *name_copy = value_copy_name(name);
+
+    if (!name_copy)
+        return 0;
+
+    if (object->member_count >= object->member_capacity)
+    {
+        int new_capacity;
+
+        if (object->member_capacity == 0)
+            new_capacity = 4;
+        else if (object->member_capacity > INT_MAX / 2)
+            new_capacity = INT_MAX;
+        else
+            new_capacity = object->member_capacity * 2;
+
+        if ((size_t)new_capacity > SIZE_MAX / sizeof(ValueObjectMember))
+        {
+            free(name_copy);
+            return 0;
+        }
+
+        ValueObjectMember *members = realloc(
+            object->members,
+            sizeof(ValueObjectMember) * (size_t)new_capacity
+        );
+
+        if (!members)
+        {
+            free(name_copy);
+            return 0;
+        }
+
+        object->members = members;
+        object->member_capacity = new_capacity;
+    }
+
+    ValueObjectMember *member =
+        &object->members[object->member_count++];
+
+    member->name = name_copy;
+    member->value = *item;
+    *item = value_none();
+
+    return 1;
+}
+
+void value_objects_free(void)
+{
+    ValueObject *object = object_registry;
+
+    while (object)
+    {
+        ValueObject *next = object->next;
+
+        for (int i = 0; i < object->member_count; i++)
+        {
+            free(object->members[i].name);
+            value_free(&object->members[i].value);
+        }
+
+        free(object->members);
+        free(object->class_name);
+        free(object);
+
+        object = next;
+    }
+
+    object_registry = NULL;
 }
 
 int value_set_add(Value *set, Value *item)
@@ -225,6 +382,10 @@ int value_copy_try(const Value *source, Value *out)
             *out = copy;
             return 1;
         }
+
+        case VALUE_OBJECT:
+            *out = value_object(source->object);
+            return 1;
 
         default:
             return 0;

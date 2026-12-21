@@ -10,6 +10,7 @@
 
 static Token *current(void);
 static void free_expr(Expr *expr);
+static void recover_to_next_line(void);
 
 static int parser_error_count = 0;
 
@@ -92,6 +93,14 @@ static int is_reserved_word(const char *word)
         "num",
         "text",
         "function",
+        "class",
+        "from",
+        "has",
+        "attributes",
+        "constructor",
+        "method",
+        "parent",
+        "end",
         "if",
         "then",
         "else",
@@ -307,6 +316,85 @@ static int precedence(TokenType type)
 static Expr *parse_primary(void);
 static Expr *parse_expression(int minimum_precedence);
 
+
+static int parse_postfix_arguments(
+    Expr ***arguments_out,
+    int *count_out
+)
+{
+    Expr **arguments = NULL;
+    int count = 0;
+    int capacity = 0;
+
+    if (current()->type != TOKEN_LPAREN)
+        return 0;
+
+    advance();
+
+    while (current()->type != TOKEN_RPAREN)
+    {
+        if (current()->type == TOKEN_EOF ||
+            current()->type == TOKEN_NEWLINE)
+        {
+            parser_error("LOIS: expected ')' after method arguments");
+            goto failure;
+        }
+
+        Expr *argument = parse_expression(0);
+
+        if (!argument)
+        {
+            parser_error("LOIS: expected method argument");
+            goto failure;
+        }
+
+        if (count >= capacity)
+        {
+            int next_capacity = capacity == 0 ? 4 : capacity * 2;
+            Expr **next = realloc(
+                arguments,
+                (size_t)next_capacity * sizeof(Expr *)
+            );
+
+            if (!next)
+            {
+                free_expr(argument);
+                fprintf(stderr, "LOIS: out of memory\n");
+                exit(1);
+            }
+
+            arguments = next;
+            capacity = next_capacity;
+        }
+
+        arguments[count++] = argument;
+
+        if (current()->type == TOKEN_RPAREN)
+            break;
+
+        if (current()->type != TOKEN_COMMA)
+        {
+            parser_error("LOIS: expected ',' or ')' in method call");
+            goto failure;
+        }
+
+        advance();
+    }
+
+    advance();
+
+    *arguments_out = arguments;
+    *count_out = count;
+    return 1;
+
+failure:
+    for (int i = 0; i < count; i++)
+        free_expr(arguments[i]);
+
+    free(arguments);
+    return 0;
+}
+
 static Expr *parse_postfix(void)
 {
     Expr *expr = parse_primary();
@@ -316,6 +404,72 @@ static Expr *parse_postfix(void)
 
     while (1)
     {
+
+        /*
+         * Native object member access:
+         *
+         *     player.health
+         *     self.name
+         *
+         * Native method-call expression:
+         *
+         *     target.take_damage(amount)
+         */
+        if (current()->type == TOKEN_DOT)
+        {
+            advance();
+
+            if (current()->type != TOKEN_WORD)
+            {
+                parser_error("LOIS: expected member name after '.'");
+                free_expr(expr);
+                return NULL;
+            }
+
+            char *member_name = strdup(current()->text);
+
+            if (!member_name)
+            {
+                fprintf(stderr, "LOIS: out of memory\n");
+                exit(1);
+            }
+
+            advance();
+
+            if (current()->type == TOKEN_LPAREN)
+            {
+                Expr **arguments = NULL;
+                int argument_count = 0;
+
+                if (!parse_postfix_arguments(
+                        &arguments,
+                        &argument_count))
+                {
+                    free(member_name);
+                    free_expr(expr);
+                    return NULL;
+                }
+
+                Expr *method = new_expr(EXPR_METHOD_CALL);
+                method->left = expr;
+                method->call_name = member_name;
+                method->call_arguments = arguments;
+                method->call_argument_count = argument_count;
+
+                expr = method;
+            }
+            else
+            {
+                Expr *member_expr = new_expr(EXPR_MEMBER);
+                member_expr->left = expr;
+                member_expr->text = member_name;
+
+                expr = member_expr;
+            }
+
+            continue;
+        }
+
         if (current()->type == TOKEN_FACTORIAL)
         {
             advance();
@@ -388,20 +542,50 @@ static Statement *parse_add_statement(void)
 
     advance();
 
+    int saved_position = position;
+    Expr *item = parse_expression(0);
+
+    if (item && word_is("in"))
+    {
+        advance();
+
+        Expr *destination = parse_postfix();
+
+        if (!destination)
+        {
+            parser_error("LOIS: expected collection after 'in'");
+            free_expr(item);
+            return NULL;
+        }
+
+        if (
+            current()->type != TOKEN_NEWLINE &&
+            current()->type != TOKEN_EOF
+        )
+        {
+            parser_error("LOIS: unexpected content after collection insertion");
+            free_expr(item);
+            free_expr(destination);
+            return NULL;
+        }
+
+        Statement *statement = new_statement(STMT_SET_ADD);
+        statement->expression = item;
+        statement->target = destination;
+        return statement;
+    }
+
+    free_expr(item);
+    position = saved_position;
+
     if (current()->type != TOKEN_WORD)
     {
-        parser_error(
-            "LOIS: expected module name after 'add'"
-        );
+        parser_error("LOIS: expected module name after 'add'");
         return NULL;
     }
 
-    Statement *statement =
-        new_statement(STMT_ADD);
-
-    statement->name =
-        strdup(current()->text);
-
+    Statement *statement = new_statement(STMT_ADD);
+    statement->name = strdup(current()->text);
     advance();
 
     if (
@@ -409,15 +593,14 @@ static Statement *parse_add_statement(void)
         current()->type != TOKEN_EOF
     )
     {
-        parser_error(
-            "LOIS: unexpected text after module name"
-        );
+        parser_error("LOIS: unexpected text after module name");
         parser_free(statement);
         return NULL;
     }
 
     return statement;
 }
+
 
 
 
@@ -1110,10 +1293,30 @@ static Expr *parse_output(void)
             peek(1)->type == TOKEN_EQUAL_EQUAL ||
             peek(1)->type == TOKEN_NOT_EQUAL ||
             peek(1)->type == TOKEN_AND ||
-            peek(1)->type == TOKEN_OR
+            peek(1)->type == TOKEN_OR ||
+            peek(1)->type == TOKEN_DOT
         )
         {
-            return parse_expression(0);
+            Expr *left = parse_expression(0);
+
+            /*
+             * Support adjacent pieces after member expressions:
+             * self.name " attacks " target.name "!"
+             */
+            while (
+                current()->type == TOKEN_STRING ||
+                current()->type == TOKEN_WORD
+            )
+            {
+                Expr *right = parse_expression(0);
+
+                if (!right)
+                    return left;
+
+                left = make_binary(left, right, TOKEN_PLUS);
+            }
+
+            return left;
         }
 
         /*
@@ -1490,7 +1693,10 @@ static Statement *parse_assignment_statement(void)
      * Preserve indexed destinations for writable set elements.
      * parse_postfix handles both set(index) and chained indexing.
      */
-    if (peek(1)->type == TOKEN_LPAREN)
+    if (
+        peek(1)->type == TOKEN_LPAREN ||
+        peek(1)->type == TOKEN_DOT
+    )
     {
         statement->target = parse_postfix();
 
@@ -1510,6 +1716,64 @@ static Statement *parse_assignment_statement(void)
     if (current()->type == TOKEN_LBRACE)
     {
         statement->expression = parse_set_literal();
+        return statement;
+    }
+
+    /*
+     * Compound numeric assignment:
+     *
+     *     health += amount
+     *     health -= amount
+     *
+     * Lower these into ordinary numeric expressions so the
+     * interpreter keeps one assignment path.
+     */
+    if (
+        current()->type == TOKEN_PLUS_ASSIGN ||
+        current()->type == TOKEN_MINUS_ASSIGN
+    )
+    {
+        TokenType operation =
+            current()->type == TOKEN_PLUS_ASSIGN
+                ? TOKEN_PLUS
+                : TOKEN_MINUS;
+
+        advance();
+
+        Expr *left = NULL;
+
+        if (statement->target)
+        {
+            left = statement->target;
+            statement->target = NULL;
+        }
+        else
+        {
+            left = new_expr(EXPR_VARIABLE);
+            left->text = strdup(statement->name);
+
+            if (!left->text)
+            {
+                parser_error("LOIS: out of memory in compound assignment");
+                parser_free(statement);
+                free_expr(left);
+                return NULL;
+            }
+        }
+
+        Expr *right = parse_expression(0);
+
+        if (!right)
+        {
+            parser_error("LOIS: expected a value after compound assignment");
+            free_expr(left);
+            parser_free(statement);
+            return NULL;
+        }
+
+        statement->extra = strdup("compound");
+        statement->expression = make_binary(left, right, operation);
+
         return statement;
     }
 
@@ -1691,6 +1955,7 @@ static Statement *parse_assignment_statement(void)
 
     if (
         current()->type == TOKEN_WORD &&
+        !is_active_function_parameter(current()->text) &&
         peek(1)->type != TOKEN_PLUS &&
         peek(1)->type != TOKEN_MINUS &&
         peek(1)->type != TOKEN_STAR &&
@@ -1928,15 +2193,44 @@ static Statement *parse_if_statement(void)
         return NULL;
     }
 
-    while (
-        current()->type != TOKEN_NEWLINE &&
-        current()->type != TOKEN_EOF
-    )
-    {
-        advance();
-    }
+    Statement *body_tail = statement->body;
 
-    skip_newlines();
+    while (body_tail->next)
+        body_tail = body_tail->next;
+
+    /*
+     * Every following "then" adds an instruction to this
+     * conditional body. Indentation is not used.
+     */
+    while (1)
+    {
+        while (
+            current()->type != TOKEN_NEWLINE &&
+            current()->type != TOKEN_EOF
+        )
+            advance();
+
+        skip_newlines();
+
+        if (!word_is("then"))
+            break;
+
+        advance();
+
+        Statement *next_body = parse_single_body();
+
+        if (!next_body)
+        {
+            parser_error("LOIS: expected instruction after 'then'");
+            parser_free(statement);
+            return NULL;
+        }
+
+        body_tail->next = next_body;
+
+        while (body_tail->next)
+            body_tail = body_tail->next;
+    }
 
     /*
      * else if and but if both continue the same
@@ -2591,12 +2885,583 @@ static Statement *parse_explicit_function_statement(void)
     return s;
 }
 
+
+static int class_header_starts_here(void)
+{
+    if (word_is("class"))
+        return 1;
+
+    return
+        current()->type == TOKEN_WORD &&
+        peek_word_is(1, "class") &&
+        peek_word_is(2, "has");
+}
+
+static int class_member_starts_here(void)
+{
+    if (word_is("end") && peek_word_is(1, "class"))
+        return 1;
+
+    if (word_is("method"))
+        return 1;
+
+    if (word_is("constructor") && peek(1)->type == TOKEN_ASSIGN)
+        return 1;
+
+    if (word_is("attributes") && peek(1)->type == TOKEN_ASSIGN)
+        return 1;
+
+    return
+        word_is("class") &&
+        peek_word_is(1, "attributes") &&
+        peek(2)->type == TOKEN_ASSIGN;
+}
+
+static int append_oop_name(char ***names, int *count, const char *name)
+{
+    char **next = realloc(
+        *names,
+        (size_t)(*count + 1) * sizeof(char *)
+    );
+
+    if (!next)
+        return 0;
+
+    *names = next;
+    (*names)[*count] = strdup(name);
+
+    if (!(*names)[*count])
+        return 0;
+
+    (*count)++;
+    return 1;
+}
+
+static int parse_oop_name_list(char ***names, int *count)
+{
+    if (current()->type != TOKEN_ASSIGN)
+        return 0;
+
+    advance();
+
+    while (1)
+    {
+        if (current()->type != TOKEN_WORD)
+        {
+            parser_error("LOIS: expected a name in attribute or parameter list");
+            return 0;
+        }
+
+        if (!append_oop_name(names, count, current()->text))
+        {
+            parser_error("LOIS: out of memory in class declaration");
+            return 0;
+        }
+
+        advance();
+
+        if (current()->type == TOKEN_COMMA)
+        {
+            advance();
+            continue;
+        }
+
+        if (
+            current()->type == TOKEN_NEWLINE ||
+            current()->type == TOKEN_EOF
+        )
+            return 1;
+
+        parser_error("LOIS: expected ',' or end of line in name list");
+        return 0;
+    }
+}
+
+static int parse_oop_parameters(char ***parameters, int *count)
+{
+    if (!parse_oop_name_list(parameters, count))
+        return 0;
+
+    if (
+        *count == 0 ||
+        strcasecmp((*parameters)[0], "self") != 0
+    )
+    {
+        parser_error("LOIS: constructors and methods must list 'self' first");
+        return 0;
+    }
+
+    return 1;
+}
+
+static int append_class_attribute(
+    Statement *class_statement,
+    const char *name,
+    Expr *initializer
+)
+{
+    int count = class_statement->class_attribute_count;
+
+    char **names = realloc(
+        class_statement->class_attribute_names,
+        (size_t)(count + 1) * sizeof(char *)
+    );
+
+    if (!names)
+        return 0;
+
+    class_statement->class_attribute_names = names;
+
+    Expr **values = realloc(
+        class_statement->class_attribute_values,
+        (size_t)(count + 1) * sizeof(Expr *)
+    );
+
+    if (!values)
+        return 0;
+
+    class_statement->class_attribute_values = values;
+
+    names[count] = strdup(name);
+
+    if (!names[count])
+        return 0;
+
+    values[count] = initializer;
+    class_statement->class_attribute_count++;
+
+    return 1;
+}
+
+/*
+ * class attributes =
+ *
+ * The following assignments are shared class attributes.
+ * The section ends at the next class declaration member.
+ */
+static int parse_class_attribute_section(Statement *class_statement)
+{
+    advance(); /* class */
+    advance(); /* attributes */
+
+    if (current()->type != TOKEN_ASSIGN)
+    {
+        parser_error("LOIS: expected '=' after 'class attributes'");
+        return 0;
+    }
+
+    advance();
+
+    while (current()->type != TOKEN_EOF)
+    {
+        skip_newlines();
+
+        if (class_member_starts_here())
+            return 1;
+
+        Statement *assignment = parse_assignment_statement();
+
+        if (
+            !assignment ||
+            assignment->type != STMT_ASSIGN ||
+            !assignment->expression ||
+            assignment->target
+        )
+        {
+            parser_error("LOIS: expected a class attribute assignment");
+            parser_free(assignment);
+            return 0;
+        }
+
+        if (!append_class_attribute(
+                class_statement,
+                assignment->name,
+                assignment->expression))
+        {
+            parser_error("LOIS: could not store class attribute");
+            parser_free(assignment);
+            return 0;
+        }
+
+        assignment->expression = NULL;
+        parser_free(assignment);
+
+        while (
+            current()->type != TOKEN_NEWLINE &&
+            current()->type != TOKEN_EOF
+        )
+            advance();
+    }
+
+    return 1;
+}
+
+/*
+ * Method/constructor body:
+ *
+ * It ends at the next class member declaration or "end class".
+ * Indentation is never consulted.
+ */
+static Statement *parse_oop_body(char **parameters, int parameter_count)
+{
+    char **previous_parameters = active_function_parameters;
+    int previous_count = active_function_parameter_count;
+
+    active_function_parameters = parameters;
+    active_function_parameter_count = parameter_count;
+
+    Statement *head = NULL;
+    Statement *tail = NULL;
+
+    while (current()->type != TOKEN_EOF)
+    {
+        skip_newlines();
+
+        if (
+            current()->type == TOKEN_EOF ||
+            class_member_starts_here()
+        )
+            break;
+
+        int statement_line = current()->line;
+        int before = position;
+
+        Statement *statement = parse_statement();
+
+        if (!statement)
+        {
+            if (position == before)
+                recover_to_next_line();
+
+            continue;
+        }
+
+        if (!head)
+            head = statement;
+        else
+            tail->next = statement;
+
+        tail = statement;
+
+        while (tail->next)
+            tail = tail->next;
+
+        /*
+         * Some statements, especially multiline if statements,
+         * may already have advanced to the next source line.
+         */
+        if (current()->line == statement_line)
+        {
+            while (
+                current()->type != TOKEN_NEWLINE &&
+                current()->type != TOKEN_EOF
+            )
+                advance();
+        }
+    }
+
+    active_function_parameters = previous_parameters;
+    active_function_parameter_count = previous_count;
+
+    return head;
+}
+
+static Statement *parse_parent_constructor(void)
+{
+    if (!word_is("parent") || !peek_word_is(1, "constructor"))
+        return NULL;
+
+    advance();
+    advance();
+
+    if (current()->type != TOKEN_ASSIGN)
+    {
+        parser_error("LOIS: expected '=' after 'parent constructor'");
+        return NULL;
+    }
+
+    advance();
+
+    Statement *statement = new_statement(STMT_PARENT_CONSTRUCTOR);
+
+    while (
+        current()->type != TOKEN_NEWLINE &&
+        current()->type != TOKEN_EOF
+    )
+    {
+        Expr *argument = parse_expression(0);
+
+        if (!argument)
+        {
+            parser_error("LOIS: expected parent constructor argument");
+            parser_free(statement);
+            return NULL;
+        }
+
+        Expr **next = realloc(
+            statement->arguments,
+            (size_t)(statement->argument_count + 1) * sizeof(Expr *)
+        );
+
+        if (!next)
+        {
+            free_expr(argument);
+            fprintf(stderr, "LOIS: out of memory\n");
+            exit(1);
+        }
+
+        statement->arguments = next;
+        statement->arguments[statement->argument_count++] = argument;
+
+        if (current()->type == TOKEN_COMMA)
+        {
+            advance();
+            continue;
+        }
+
+        if (
+            current()->type == TOKEN_NEWLINE ||
+            current()->type == TOKEN_EOF
+        )
+            break;
+
+        parser_error("LOIS: expected ',' between parent constructor arguments");
+        parser_free(statement);
+        return NULL;
+    }
+
+    return statement;
+}
+
+static Statement *parse_class_statement(void)
+{
+    if (!class_header_starts_here())
+        return NULL;
+
+    Statement *class_statement = new_statement(STMT_CLASS);
+
+    if (word_is("class"))
+    {
+        advance();
+
+        if (current()->type != TOKEN_WORD)
+        {
+            parser_error("LOIS: expected class name after 'class'");
+            parser_free(class_statement);
+            return NULL;
+        }
+
+        class_statement->name = strdup(current()->text);
+        advance();
+
+        if (word_is("from"))
+        {
+            advance();
+
+            if (current()->type != TOKEN_WORD)
+            {
+                parser_error("LOIS: expected parent class name after 'from'");
+                parser_free(class_statement);
+                return NULL;
+            }
+
+            class_statement->parent_class = strdup(current()->text);
+            advance();
+        }
+
+        if (!word_is("has"))
+        {
+            parser_error("LOIS: expected 'has' after class declaration");
+            parser_free(class_statement);
+            return NULL;
+        }
+
+        advance();
+    }
+    else
+    {
+        /* character class has */
+        class_statement->name = strdup(current()->text);
+        advance();
+        advance();
+        advance();
+    }
+
+    if (!class_statement->name)
+    {
+        parser_error("LOIS: could not allocate class name");
+        parser_free(class_statement);
+        return NULL;
+    }
+
+    if (
+        current()->type != TOKEN_NEWLINE &&
+        current()->type != TOKEN_EOF
+    )
+    {
+        parser_error("LOIS: unexpected content after class declaration");
+        parser_free(class_statement);
+        return NULL;
+    }
+
+    skip_newlines();
+
+    int found_end = 0;
+
+    while (current()->type != TOKEN_EOF)
+    {
+        skip_newlines();
+
+        if (word_is("end") && peek_word_is(1, "class"))
+        {
+            advance();
+            advance();
+            found_end = 1;
+
+            while (
+                current()->type != TOKEN_NEWLINE &&
+                current()->type != TOKEN_EOF
+            )
+                advance();
+
+            break;
+        }
+
+        if (
+            word_is("class") &&
+            peek_word_is(1, "attributes") &&
+            peek(2)->type == TOKEN_ASSIGN
+        )
+        {
+            if (!parse_class_attribute_section(class_statement))
+            {
+                parser_free(class_statement);
+                return NULL;
+            }
+
+            continue;
+        }
+
+        if (word_is("attributes") && peek(1)->type == TOKEN_ASSIGN)
+        {
+            advance();
+
+            if (!parse_oop_name_list(
+                    &class_statement->attributes,
+                    &class_statement->attribute_count))
+            {
+                parser_free(class_statement);
+                return NULL;
+            }
+
+            continue;
+        }
+
+        if (word_is("constructor") && peek(1)->type == TOKEN_ASSIGN)
+        {
+            if (class_statement->constructor_parameters)
+            {
+                parser_error("LOIS: duplicate constructor declaration");
+                parser_free(class_statement);
+                return NULL;
+            }
+
+            advance();
+
+            if (!parse_oop_parameters(
+                    &class_statement->constructor_parameters,
+                    &class_statement->constructor_parameter_count))
+            {
+                parser_free(class_statement);
+                return NULL;
+            }
+
+            class_statement->constructor_body = parse_oop_body(
+                class_statement->constructor_parameters,
+                class_statement->constructor_parameter_count
+            );
+
+            continue;
+        }
+
+        if (word_is("method"))
+        {
+            advance();
+
+            if (current()->type != TOKEN_WORD)
+            {
+                parser_error("LOIS: expected method name after 'method'");
+                parser_free(class_statement);
+                return NULL;
+            }
+
+            OOPMethod *method = calloc(1, sizeof(OOPMethod));
+
+            if (!method)
+            {
+                fprintf(stderr, "LOIS: out of memory\n");
+                exit(1);
+            }
+
+            method->name = strdup(current()->text);
+            advance();
+
+            if (!method->name ||
+                !parse_oop_parameters(
+                    &method->parameters,
+                    &method->parameter_count))
+            {
+                free(method->name);
+                for (int i = 0; i < method->parameter_count; i++)
+                    free(method->parameters[i]);
+                free(method->parameters);
+                free(method);
+                parser_free(class_statement);
+                return NULL;
+            }
+
+            method->body = parse_oop_body(
+                method->parameters,
+                method->parameter_count
+            );
+
+            OOPMethod **tail = &class_statement->methods;
+
+            while (*tail)
+                tail = &(*tail)->next;
+
+            *tail = method;
+            continue;
+        }
+
+        parser_error("LOIS: expected attributes, constructor, method, or 'end class'");
+        parser_free(class_statement);
+        return NULL;
+    }
+
+    if (!found_end)
+    {
+        parser_error("LOIS: class is missing 'end class'");
+        parser_free(class_statement);
+        return NULL;
+    }
+
+    return class_statement;
+}
+
+
 static Statement *parse_statement(void)
 {
     skip_newlines();
 
     if (current()->type == TOKEN_EOF)
         return NULL;
+
+    if (class_header_starts_here())
+        return parse_class_statement();
+
+    if (word_is("parent") && peek_word_is(1, "constructor"))
+        return parse_parent_constructor();
 
     Statement *equation_function =
         parse_explicit_function_statement();
@@ -2685,6 +3550,40 @@ static Statement *parse_statement(void)
         )
             advance();
         return NULL;
+    }
+
+    /*
+     * Standalone method call:
+     *
+     *     target.take_damage(amount)
+     *
+     * Member assignments still fall through to the
+     * ordinary assignment parser.
+     */
+    if (
+        current()->type == TOKEN_WORD &&
+        peek(1)->type == TOKEN_DOT
+    )
+    {
+        int saved_position = position;
+        Expr *call = parse_postfix();
+
+        if (
+            call &&
+            call->type == EXPR_METHOD_CALL &&
+            (
+                current()->type == TOKEN_NEWLINE ||
+                current()->type == TOKEN_EOF
+            )
+        )
+        {
+            Statement *statement = new_statement(STMT_METHOD_CALL);
+            statement->expression = call;
+            return statement;
+        }
+
+        free_expr(call);
+        position = saved_position;
     }
 
     if (current()->type == TOKEN_WORD)
@@ -2895,7 +3794,10 @@ static void free_expr(Expr *expr)
     free_expr(expr->left);
     free_expr(expr->right);
 
-    if (expr->type == EXPR_CALL)
+    if (
+        expr->type == EXPR_CALL ||
+        expr->type == EXPR_METHOD_CALL
+    )
     {
         free(expr->call_name);
 

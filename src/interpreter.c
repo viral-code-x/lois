@@ -80,6 +80,34 @@ typedef struct
 
 static Variable variables[MAX_VARIABLES];
 
+static void set_variable(
+    const char *name,
+    Value value,
+    int is_num
+);
+
+
+#define MAX_OOP_CLASSES 256
+
+typedef struct RuntimeClass RuntimeClass;
+
+struct RuntimeClass
+{
+    Statement *declaration;
+    ValueObject *shared_values;
+};
+
+static RuntimeClass runtime_classes[MAX_OOP_CLASSES];
+static int runtime_class_count = 0;
+
+static RuntimeClass *active_class = NULL;
+static ValueObject *active_instance = NULL;
+
+static int callable_depth = 0;
+static int return_active = 0;
+static Value callable_return_value = { .type = VALUE_NONE };
+
+
 #define MAX_FUNCTIONS 256
 
 typedef struct
@@ -215,6 +243,88 @@ static Variable *find_variable(const char *name)
 }
 
 
+static RuntimeClass *find_runtime_class(const char *name)
+{
+    if (!name)
+        return NULL;
+
+    for (int i = 0; i < runtime_class_count; i++)
+    {
+        if (
+            runtime_classes[i].declaration &&
+            strcasecmp(runtime_classes[i].declaration->name, name) == 0
+        )
+            return &runtime_classes[i];
+    }
+
+    return NULL;
+}
+
+static Value *find_shared_attribute(
+    RuntimeClass *class_entry,
+    const char *name
+)
+{
+    int depth = 0;
+
+    while (class_entry && depth++ < MAX_OOP_CLASSES)
+    {
+        Value *value = value_object_get(
+            class_entry->shared_values,
+            name
+        );
+
+        if (value)
+            return value;
+
+        const char *parent_name =
+            class_entry->declaration->parent_class;
+
+        class_entry = parent_name
+            ? find_runtime_class(parent_name)
+            : NULL;
+    }
+
+    return NULL;
+}
+
+/*
+ * An ordinary local/parameter variable takes precedence.
+ * Otherwise, a name can refer to a shared class attribute.
+ */
+static void assign_named_value(
+    const char *name,
+    Value *replacement,
+    int is_num
+)
+{
+    if (!name || !replacement)
+        return;
+
+    Variable *variable = find_variable(name);
+
+    if (variable)
+    {
+        set_variable(name, *replacement, is_num);
+        *replacement = value_none();
+        return;
+    }
+
+    Value *shared = find_shared_attribute(active_class, name);
+
+    if (shared)
+    {
+        value_free(shared);
+        *shared = *replacement;
+        *replacement = value_none();
+        return;
+    }
+
+    set_variable(name, *replacement, is_num);
+    *replacement = value_none();
+}
+
+
 static int lois_is_comparison_operator(TokenType type)
 {
     return
@@ -262,6 +372,9 @@ static int lois_values_equal(const Value *left, const Value *right)
                     return 0;
             }
             return 1;
+
+        case VALUE_OBJECT:
+            return left->object == right->object;
 
         case VALUE_NUMBER:
         case VALUE_BOOL:
@@ -336,6 +449,30 @@ static int lois_compare_values(
 }
 
 static Value evaluate(Expr *expr);
+static void execute_statement(Statement *statement);
+
+static Value construct_object(Expr *expr);
+static Value evaluate_method_call(Expr *expr);
+static int store_object_member(Expr *target, Value *replacement);
+
+static Value execute_oop_callable(
+    RuntimeClass *owner,
+    char **parameters,
+    int parameter_count,
+    Statement *body,
+    ValueObject *object,
+    Value *arguments,
+    int argument_count,
+    Expr *origin
+);
+
+static void invoke_constructor(
+    RuntimeClass *class_entry,
+    ValueObject *object,
+    Value *arguments,
+    int argument_count,
+    Expr *origin
+);
 
 /*
  * Resolve a writable set destination without copying its contents.
@@ -700,6 +837,13 @@ static void print_value(Value *value)
 
         lois_print("}");
     }
+    else if (value->type == VALUE_OBJECT)
+    {
+        if (value->object && value->object->class_name)
+            lois_print(value->object->class_name);
+        else
+            lois_print("object");
+    }
 }
 static int truthy(Value *value)
 {
@@ -717,6 +861,9 @@ static int truthy(Value *value)
 
         case VALUE_SET:
             return value->set.count > 0;
+
+        case VALUE_OBJECT:
+            return value->object != NULL;
 
         case VALUE_NONE:
         default:
@@ -830,28 +977,89 @@ static Value evaluate(Expr *expr)
 
     if (expr->type == EXPR_VARIABLE)
     {
-        Variable *variable =
-            find_variable(expr->text);
+        Variable *variable = find_variable(expr->text);
 
-        if (!variable)
+        if (variable)
+            return value_copy(&variable->value);
+
+        Value *shared = find_shared_attribute(active_class, expr->text);
+
+        if (shared)
+            return value_copy(shared);
+
+        char message[256];
+
+        snprintf(
+            message,
+            sizeof(message),
+            "%s is not defined",
+            expr->text
+        );
+
+        set_runtime_error(expr, message);
+        return value_none();
+    }
+
+    if (expr->type == EXPR_MEMBER)
+    {
+        /*
+         * Static-style class attribute access:
+         *
+         *     Character.total_characters
+         */
+        if (
+            expr->left &&
+            expr->left->type == EXPR_VARIABLE &&
+            !find_variable(expr->left->text)
+        )
         {
-            char message[256];
+            RuntimeClass *class_entry =
+                find_runtime_class(expr->left->text);
 
-            snprintf(
-                message,
-                sizeof(message),
-                "%s is not defined",
-                expr->text
-            );
+            if (class_entry)
+            {
+                Value *shared = find_shared_attribute(
+                    class_entry,
+                    expr->text
+                );
 
-            set_runtime_error(expr, message);
+                if (!shared)
+                {
+                    set_runtime_error(expr, "class has no such shared attribute");
+                    return value_none();
+                }
 
+                return value_copy(shared);
+            }
+        }
+
+        /*
+         * Instance attribute access:
+         *
+         *     player.health
+         *     self.name
+         */
+        Value receiver = evaluate(expr->left);
+
+        if (receiver.type != VALUE_OBJECT || !receiver.object)
+        {
+            set_runtime_error(expr, "member access requires an object");
+            value_free(&receiver);
             return value_none();
         }
 
-        return value_copy(
-            &variable->value
-        );
+        Value *member = value_object_get(receiver.object, expr->text);
+
+        if (!member)
+        {
+            set_runtime_error(expr, "object has no such attribute");
+            value_free(&receiver);
+            return value_none();
+        }
+
+        Value result = value_copy(member);
+        value_free(&receiver);
+        return result;
     }
 
     /*
@@ -861,6 +1069,9 @@ static Value evaluate(Expr *expr)
      *
      * Only the selected branch is evaluated.
      */
+    if (expr->type == EXPR_METHOD_CALL)
+        return evaluate_method_call(expr);
+
     if (expr->type == EXPR_CONDITIONAL)
     {
         Value condition =
@@ -972,6 +1183,12 @@ static Value evaluate(Expr *expr)
 
     if (expr->type == EXPR_CALL)
     {
+        RuntimeClass *class_entry =
+            find_runtime_class(expr->call_name);
+
+        if (class_entry)
+            return construct_object(expr);
+
         /*
          * First check whether this is a user-defined LOIS
          * function.
@@ -2141,6 +2358,580 @@ static Value evaluate(Expr *expr)
     return value_none();
 }
 
+
+static int initialize_object_attributes(
+    RuntimeClass *class_entry,
+    ValueObject *object,
+    int depth
+)
+{
+    if (!class_entry || !object || depth > MAX_OOP_CLASSES)
+        return 0;
+
+    const char *parent_name =
+        class_entry->declaration->parent_class;
+
+    if (parent_name)
+    {
+        RuntimeClass *parent = find_runtime_class(parent_name);
+
+        if (!parent)
+        {
+            set_runtime_error(
+                NULL,
+                "parent class must be declared before its child is used"
+            );
+            return 0;
+        }
+
+        if (!initialize_object_attributes(parent, object, depth + 1))
+            return 0;
+    }
+
+    Statement *declaration = class_entry->declaration;
+
+    for (int n = 0; n < declaration->attribute_count; n++)
+    {
+        const char *name = declaration->attributes[n];
+
+        if (!value_object_get(object, name))
+        {
+            Value initial = value_none();
+
+            if (!value_object_set(object, name, &initial))
+            {
+                set_runtime_error(NULL, "could not allocate object attribute");
+                return 0;
+            }
+        }
+    }
+
+    return 1;
+}
+
+static void register_runtime_class(Statement *statement)
+{
+    if (!statement || !statement->name)
+        return;
+
+    if (find_runtime_class(statement->name))
+    {
+        set_runtime_error(NULL, "class name is already registered");
+        return;
+    }
+
+    if (runtime_class_count >= MAX_OOP_CLASSES)
+    {
+        set_runtime_error(NULL, "too many LOIS classes");
+        return;
+    }
+
+    RuntimeClass *entry = &runtime_classes[runtime_class_count];
+
+    entry->declaration = statement;
+    entry->shared_values = value_object_create(statement->name);
+
+    if (!entry->shared_values)
+    {
+        set_runtime_error(NULL, "could not allocate class attribute storage");
+        return;
+    }
+
+    runtime_class_count++;
+
+    RuntimeClass *previous_class = active_class;
+    active_class = entry;
+
+    for (int n = 0; n < statement->class_attribute_count; n++)
+    {
+        Value initial = evaluate(statement->class_attribute_values[n]);
+
+        if (runtime_error)
+        {
+            value_free(&initial);
+            break;
+        }
+
+        if (!value_object_set(
+                entry->shared_values,
+                statement->class_attribute_names[n],
+                &initial))
+        {
+            value_free(&initial);
+            set_runtime_error(NULL, "could not initialize class attribute");
+            break;
+        }
+    }
+
+    active_class = previous_class;
+}
+
+static void remove_oop_parameter(const char *name)
+{
+    Variable *variable = find_variable(name);
+
+    if (!variable)
+        return;
+
+    int index = (int)(variable - variables);
+
+    free(variable->name);
+    value_free(&variable->value);
+
+    for (int n = index; n < variable_count - 1; n++)
+        variables[n] = variables[n + 1];
+
+    variable_count--;
+}
+
+static Value execute_oop_callable(
+    RuntimeClass *owner,
+    char **parameters,
+    int parameter_count,
+    Statement *body,
+    ValueObject *object,
+    Value *arguments,
+    int argument_count,
+    Expr *origin
+)
+{
+    if (
+        !owner ||
+        !object ||
+        !parameters ||
+        parameter_count < 1 ||
+        parameter_count != argument_count + 1
+    )
+    {
+        set_runtime_error(origin, "invalid method or constructor argument count");
+        return value_none();
+    }
+
+    Value *call_values = calloc((size_t)parameter_count, sizeof(Value));
+
+    if (!call_values)
+    {
+        set_runtime_error(origin, "out of memory while preparing constructor");
+        return value_none();
+    }
+
+    call_values[0] = value_object(object);
+
+    for (int n = 0; n < argument_count; n++)
+    {
+        if (!value_copy_try(&arguments[n], &call_values[n + 1]))
+        {
+            for (int j = 0; j <= n; j++)
+                value_free(&call_values[j]);
+
+            free(call_values);
+            set_runtime_error(origin, "could not copy constructor argument");
+            return value_none();
+        }
+    }
+
+    Function frame = {0};
+    frame.name = owner->declaration->name;
+    frame.parameters = parameters;
+    frame.parameter_count = parameter_count;
+
+    Variable *saved = NULL;
+    int saved_count = 0;
+    Value *parameter_values = NULL;
+
+    if (!prepare_function_parameters(
+            &frame,
+            call_values,
+            &saved,
+            &saved_count,
+            &parameter_values))
+    {
+        for (int n = 0; n < parameter_count; n++)
+            value_free(&call_values[n]);
+
+        free(call_values);
+        set_runtime_error(origin, "could not prepare constructor parameters");
+        return value_none();
+    }
+
+    for (int n = 0; n < parameter_count; n++)
+    {
+        set_variable(
+            parameters[n],
+            parameter_values[n],
+            call_values[n].type == VALUE_NUMBER
+        );
+
+        parameter_values[n] = value_none();
+    }
+
+    for (int n = 0; n < parameter_count; n++)
+        value_free(&call_values[n]);
+
+    free(call_values);
+    free(parameter_values);
+
+    RuntimeClass *previous_class = active_class;
+    ValueObject *previous_instance = active_instance;
+
+    int previous_return_active = return_active;
+    Value previous_return_value = value_copy(&callable_return_value);
+
+    value_free(&callable_return_value);
+    callable_return_value = value_none();
+    return_active = 0;
+
+    active_class = owner;
+    active_instance = object;
+    callable_depth++;
+
+    execute_statement(body);
+
+    callable_depth--;
+
+    Value result = return_active
+        ? value_copy(&callable_return_value)
+        : value_none();
+
+    for (int n = 0; n < parameter_count; n++)
+        remove_oop_parameter(parameters[n]);
+
+    restore_function_parameters(saved, saved_count);
+    free(saved);
+
+    active_class = previous_class;
+    active_instance = previous_instance;
+
+    value_free(&callable_return_value);
+    callable_return_value = previous_return_value;
+    return_active = previous_return_active;
+
+    return result;
+}
+
+static void invoke_constructor(
+    RuntimeClass *class_entry,
+    ValueObject *object,
+    Value *arguments,
+    int argument_count,
+    Expr *origin
+)
+{
+    if (!class_entry || !object)
+        return;
+
+    Statement *declaration = class_entry->declaration;
+
+    /*
+     * A class without its own constructor inherits its
+     * parent's constructor.
+     */
+    if (!declaration->constructor_parameters)
+    {
+        if (declaration->parent_class)
+        {
+            RuntimeClass *parent =
+                find_runtime_class(declaration->parent_class);
+
+            if (!parent)
+            {
+                set_runtime_error(origin, "parent class is not registered");
+                return;
+            }
+
+            invoke_constructor(parent, object, arguments, argument_count, origin);
+        }
+        else if (argument_count != 0)
+        {
+            set_runtime_error(origin, "class has no constructor accepting arguments");
+        }
+
+        return;
+    }
+
+    Value result = execute_oop_callable(
+        class_entry,
+        declaration->constructor_parameters,
+        declaration->constructor_parameter_count,
+        declaration->constructor_body,
+        object,
+        arguments,
+        argument_count,
+        origin
+    );
+
+    value_free(&result);
+}
+
+static Value construct_object(Expr *expr)
+{
+    RuntimeClass *class_entry = find_runtime_class(expr->call_name);
+
+    if (!class_entry)
+        return value_none();
+
+    int argument_count = expr->call_argument_count;
+
+    Value *arguments = argument_count
+        ? calloc((size_t)argument_count, sizeof(Value))
+        : NULL;
+
+    if (argument_count && !arguments)
+    {
+        set_runtime_error(expr, "out of memory while creating object");
+        return value_none();
+    }
+
+    for (int n = 0; n < argument_count; n++)
+    {
+        arguments[n] = evaluate(expr->call_arguments[n]);
+
+        if (runtime_error)
+        {
+            for (int j = 0; j <= n; j++)
+                value_free(&arguments[j]);
+
+            free(arguments);
+            return value_none();
+        }
+    }
+
+    ValueObject *object =
+        value_object_create(class_entry->declaration->name);
+
+    if (!object)
+    {
+        for (int n = 0; n < argument_count; n++)
+            value_free(&arguments[n]);
+
+        free(arguments);
+        set_runtime_error(expr, "could not allocate object");
+        return value_none();
+    }
+
+    if (initialize_object_attributes(class_entry, object, 0))
+        invoke_constructor(class_entry, object, arguments, argument_count, expr);
+
+    for (int n = 0; n < argument_count; n++)
+        value_free(&arguments[n]);
+
+    free(arguments);
+
+    if (runtime_error)
+        return value_none();
+
+    return value_object(object);
+}
+
+static int store_object_member(Expr *target, Value *replacement)
+{
+    if (
+        !target ||
+        target->type != EXPR_MEMBER ||
+        !replacement
+    )
+        return 0;
+
+    Value receiver = evaluate(target->left);
+
+    if (receiver.type != VALUE_OBJECT || !receiver.object)
+    {
+        value_free(&receiver);
+        return 0;
+    }
+
+    int ok = value_object_set(
+        receiver.object,
+        target->text,
+        replacement
+    );
+
+    value_free(&receiver);
+    return ok;
+}
+
+
+
+static OOPMethod *find_oop_method(
+    RuntimeClass *class_entry,
+    const char *name,
+    RuntimeClass **owner_out
+)
+{
+    int depth = 0;
+
+    while (class_entry && depth++ < MAX_OOP_CLASSES)
+    {
+        for (
+            OOPMethod *method = class_entry->declaration->methods;
+            method;
+            method = method->next
+        )
+        {
+            if (strcmp(method->name, name) == 0)
+            {
+                if (owner_out)
+                    *owner_out = class_entry;
+
+                return method;
+            }
+        }
+
+        const char *parent_name =
+            class_entry->declaration->parent_class;
+
+        class_entry = parent_name
+            ? find_runtime_class(parent_name)
+            : NULL;
+    }
+
+    return NULL;
+}
+
+/*
+ * Resolve a mutable collection stored either in a variable
+ * or in an object's attribute.
+ */
+static Value *resolve_mutable_set(Expr *target)
+{
+    if (!target)
+        return NULL;
+
+    if (target->type == EXPR_VARIABLE)
+    {
+        Variable *variable = find_variable(target->text);
+
+        if (variable && variable->value.type == VALUE_SET)
+            return &variable->value;
+
+        return NULL;
+    }
+
+    if (target->type == EXPR_MEMBER)
+    {
+        Value receiver = evaluate(target->left);
+
+        if (receiver.type != VALUE_OBJECT || !receiver.object)
+        {
+            value_free(&receiver);
+            return NULL;
+        }
+
+        Value *member = value_object_get(receiver.object, target->text);
+
+        value_free(&receiver);
+
+        if (member && member->type == VALUE_SET)
+            return member;
+    }
+
+    return NULL;
+}
+
+static Value evaluate_method_call(Expr *expr)
+{
+    Value receiver = evaluate(expr->left);
+
+    if (receiver.type != VALUE_OBJECT || !receiver.object)
+    {
+        set_runtime_error(expr, "method calls require an object");
+        value_free(&receiver);
+        return value_none();
+    }
+
+    RuntimeClass *class_entry =
+        find_runtime_class(receiver.object->class_name);
+
+    RuntimeClass *owner = NULL;
+
+    OOPMethod *method = find_oop_method(
+        class_entry,
+        expr->call_name,
+        &owner
+    );
+
+    if (!method)
+    {
+        char message[256];
+
+        snprintf(
+            message,
+            sizeof(message),
+            "class has no method named '%s'",
+            expr->call_name
+        );
+
+        set_runtime_error(expr, message);
+        value_free(&receiver);
+        return value_none();
+    }
+
+    int argument_count = expr->call_argument_count;
+
+    if (method->parameter_count != argument_count + 1)
+    {
+        char message[256];
+
+        snprintf(
+            message,
+            sizeof(message),
+            "method %s expects %d argument(s), got %d",
+            method->name,
+            method->parameter_count - 1,
+            argument_count
+        );
+
+        set_runtime_error(expr, message);
+        value_free(&receiver);
+        return value_none();
+    }
+
+    Value *arguments = argument_count
+        ? calloc((size_t)argument_count, sizeof(Value))
+        : NULL;
+
+    if (argument_count && !arguments)
+    {
+        set_runtime_error(expr, "out of memory while preparing method arguments");
+        value_free(&receiver);
+        return value_none();
+    }
+
+    for (int n = 0; n < argument_count; n++)
+    {
+        arguments[n] = evaluate(expr->call_arguments[n]);
+
+        if (runtime_error)
+        {
+            for (int j = 0; j <= n; j++)
+                value_free(&arguments[j]);
+
+            free(arguments);
+            value_free(&receiver);
+            return value_none();
+        }
+    }
+
+    Value result = execute_oop_callable(
+        owner,
+        method->parameters,
+        method->parameter_count,
+        method->body,
+        receiver.object,
+        arguments,
+        argument_count,
+        expr
+    );
+
+    for (int n = 0; n < argument_count; n++)
+        value_free(&arguments[n]);
+
+    free(arguments);
+    value_free(&receiver);
+
+    return result;
+}
+
 static Value evaluate_output_expr(Expr *expr)
 {
     if (!expr)
@@ -2695,6 +3486,104 @@ static void execute_statement(Statement *statement)
     {
         switch (statement->type)
         {
+            case STMT_METHOD_CALL:
+            {
+                Value result = evaluate(statement->expression);
+                value_free(&result);
+                break;
+            }
+
+            case STMT_SET_ADD:
+            {
+                Value item = evaluate(statement->expression);
+
+                if (runtime_error)
+                {
+                    value_free(&item);
+                    break;
+                }
+
+                Value *destination = resolve_mutable_set(statement->target);
+
+                if (!destination)
+                {
+                    value_free(&item);
+                    set_runtime_error(
+                        statement->target,
+                        "'add item in' requires an existing set"
+                    );
+                    break;
+                }
+
+                if (!value_set_add(destination, &item))
+                {
+                    value_free(&item);
+                    set_runtime_error(
+                        statement->target,
+                        "could not add item to set"
+                    );
+                }
+
+                break;
+            }
+
+            case STMT_CLASS:
+                register_runtime_class(statement);
+                break;
+
+            case STMT_PARENT_CONSTRUCTOR:
+            {
+                if (!active_class || !active_instance)
+                {
+                    set_runtime_error(
+                        NULL,
+                        "'parent constructor' can only run inside a constructor"
+                    );
+                    break;
+                }
+
+                const char *parent_name =
+                    active_class->declaration->parent_class;
+
+                RuntimeClass *parent =
+                    parent_name ? find_runtime_class(parent_name) : NULL;
+
+                if (!parent)
+                {
+                    set_runtime_error(NULL, "parent class is not registered");
+                    break;
+                }
+
+                int count = statement->argument_count;
+
+                Value *arguments = count
+                    ? calloc((size_t)count, sizeof(Value))
+                    : NULL;
+
+                if (count && !arguments)
+                {
+                    set_runtime_error(NULL, "out of memory in parent constructor");
+                    break;
+                }
+
+                for (int n = 0; n < count; n++)
+                {
+                    arguments[n] = evaluate(statement->arguments[n]);
+
+                    if (runtime_error)
+                        break;
+                }
+
+                if (!runtime_error)
+                    invoke_constructor(parent, active_instance, arguments, count, NULL);
+
+                for (int n = 0; n < count; n++)
+                    value_free(&arguments[n]);
+
+                free(arguments);
+                break;
+            }
+
             case STMT_ADD:
             {
                 if (
@@ -2948,10 +3837,18 @@ static void execute_statement(Statement *statement)
                         value_number(0);
                 }
 
-                print_value(&result);
-                lois_print("\n");
-
-                value_free(&result);
+                if (callable_depth > 0)
+                {
+                    value_free(&callable_return_value);
+                    callable_return_value = result;
+                    return_active = 1;
+                }
+                else
+                {
+                    print_value(&result);
+                    lois_print("\n");
+                    value_free(&result);
+                }
 
                 break;
             }
@@ -2964,6 +3861,15 @@ static void execute_statement(Statement *statement)
                 if (statement->target && statement->expression)
                 {
                     Value replacement = evaluate(statement->expression);
+
+                    if (statement->target->type == EXPR_MEMBER)
+                    {
+                        if (!store_object_member(statement->target, &replacement))
+                            set_runtime_error(statement->target, "could not assign object member");
+
+                        value_free(&replacement);
+                        break;
+                    }
 
                     if (statement->extra &&
                         strcasecmp(statement->extra, "num") == 0 &&
@@ -2984,6 +3890,41 @@ static void execute_statement(Statement *statement)
                             statement->target,
                             "invalid set destination or index; indexes must exist or be the next element"
                         );
+                    }
+
+                    value_free(&replacement);
+                    break;
+                }
+
+                /*
+                 * Compound assignments:
+                 *
+                 *     health += amount
+                 *     self.health -= amount
+                 */
+                if (
+                    statement->extra &&
+                    strcmp(statement->extra, "compound") == 0
+                )
+                {
+                    Expr *left = statement->expression
+                        ? statement->expression->left
+                        : NULL;
+
+                    Value replacement = evaluate(statement->expression);
+
+                    if (left && left->type == EXPR_MEMBER)
+                    {
+                        if (!store_object_member(left, &replacement))
+                            set_runtime_error(left, "could not update object member");
+                    }
+                    else if (left && left->type == EXPR_VARIABLE)
+                    {
+                        assign_named_value(statement->name, &replacement, 1);
+                    }
+                    else
+                    {
+                        set_runtime_error(statement->expression, "invalid compound assignment target");
                     }
 
                     value_free(&replacement);
@@ -3159,12 +4100,13 @@ static void execute_statement(Statement *statement)
                         break;
                     }
 
-                    set_variable(
+                    assign_named_value(
                         statement->name,
-                        value,
+                        &value,
                         1
                     );
 
+                    value_free(&value);
                     break;
                 }
 
@@ -3193,12 +4135,13 @@ static void execute_statement(Statement *statement)
                         statement->expression
                     );
 
-                set_variable(
+                assign_named_value(
                     statement->name,
-                    value,
+                    &value,
                     value.type == VALUE_NUMBER
                 );
 
+                value_free(&value);
                 break;
             }
 
@@ -3428,7 +4371,11 @@ static void execute_statement(Statement *statement)
                 break;
         }
 
-        if (runtime_error || loop_control != LOOP_CONTROL_NONE)
+        if (
+            runtime_error ||
+            loop_control != LOOP_CONTROL_NONE ||
+            return_active
+        )
             break;
 
         statement =
@@ -3442,6 +4389,15 @@ void interpreter_run(Statement *program)
     loop_control = LOOP_CONTROL_NONE;
     variable_count = 0;
 
+    runtime_class_count = 0;
+    active_class = NULL;
+    active_instance = NULL;
+    callable_depth = 0;
+    return_active = 0;
+
+    value_free(&callable_return_value);
+    callable_return_value = value_none();
+
     execute_statement(program);
 
     for (int i = 0; i < variable_count; i++)
@@ -3454,6 +4410,13 @@ void interpreter_run(Statement *program)
     }
 
     variable_count = 0;
+
+    /* All object references are now out of scope. */
+    value_objects_free();
+
+    runtime_class_count = 0;
+    active_class = NULL;
+    active_instance = NULL;
 
     free_functions();
 }

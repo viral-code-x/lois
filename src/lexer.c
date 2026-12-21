@@ -349,11 +349,27 @@ TokenList lexer_tokenize(const char *source)
         switch (c)
         {
             case '+':
-                type = TOKEN_PLUS;
+                if (p[1] == '=')
+                {
+                    type = TOKEN_PLUS_ASSIGN;
+                    length = 2;
+                }
+                else
+                {
+                    type = TOKEN_PLUS;
+                }
                 break;
 
             case '-':
-                type = TOKEN_MINUS;
+                if (p[1] == '=')
+                {
+                    type = TOKEN_MINUS_ASSIGN;
+                    length = 2;
+                }
+                else
+                {
+                    type = TOKEN_MINUS;
+                }
                 break;
 
             case '*':
@@ -390,6 +406,10 @@ TokenList lexer_tokenize(const char *source)
 
             case ',':
                 type = TOKEN_COMMA;
+                break;
+
+            case '.':
+                type = TOKEN_DOT;
                 break;
 
             case '|':

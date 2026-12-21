@@ -27,6 +27,8 @@ typedef enum
     TOKEN_NOT,
     TOKEN_FACTORIAL,
 
+    TOKEN_PLUS_ASSIGN,
+    TOKEN_MINUS_ASSIGN,
     TOKEN_ASSIGN,
 
     TOKEN_AND,
@@ -37,6 +39,7 @@ typedef enum
     TOKEN_LBRACE,
     TOKEN_RBRACE,
     TOKEN_COMMA,
+    TOKEN_DOT,
     TOKEN_ABS
 } TokenType;
 
