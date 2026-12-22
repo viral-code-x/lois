@@ -1,94 +1,119 @@
-# LOIS Object-Oriented Programming
+# LOIS Native Object-Oriented Programming
 
-**Status: Experimental — native OOP foundation under development**
+**Status: 100% Implemented — Native OOP Core**
 
-LOIS is developing an object-oriented programming system inside its own C runtime. This is native LOIS functionality: it does not require Python, a Python interpreter, or another language runtime.
+LOIS now has a native object-oriented programming system implemented directly inside its own C runtime.
 
-The purpose of OOP in LOIS is to extend the language without abandoning its central design principle: **code should be readable through English and mathematics.** OOP syntax should feel like a natural part of LOIS, not like Python, Java, or C++ translated into a different spelling.
+This is not Python OOP running behind LOIS syntax. Classes, objects, constructors, attributes, methods, inheritance and method execution are handled by LOIS itself.
 
-This document records the agreed syntax and the implementation status. A syntax example describes the target design; it is not automatically a claim that every operation in the example already works.
+The agreed native OOP core is implemented and verified through a dedicated regression suite containing 30 tests.
+
+**100% means the agreed core feature set is implemented, not that every possible OOP feature or edge case is perfected.**
 
 ---
 
-## 1. Design principles
+## 1. Design Philosophy
 
-- LOIS remains the language and defines its own syntax and execution rules.
-- Python integration is separate from native OOP. Classes are not Python-backed.
-- Indentation does not define scope.
-- Explicit declarations and terminators define class boundaries.
-- Existing LOIS expressions, assignment rules, conditionals, loops, and collections remain the foundation.
-- Class attributes are shared by instances of a class.
-- Instance attributes belong to individual objects.
-- Object assignment and argument passing should preserve object identity.
-- Inheritance should reuse parent attributes and behavior without requiring duplicated code.
+LOIS is designed around readability through English and mathematics.
 
-## 2. Declaring a class
+The goal is to make programming understandable through concepts and notation people already recognize, rather than requiring them to memorize unfamiliar machine-oriented commands.
 
-The agreed class declaration forms are:
+Native OOP follows the same philosophy:
+
+- Explicit class declarations.
+- Readable constructors and methods.
+- Familiar mathematical operators.
+- No indentation-based scope.
+- Explicit `end class` boundaries.
+- Existing LOIS syntax remains the foundation.
+
+Python integration is separate from native OOP. LOIS owns its classes, objects and execution.
+
+## 2. Class Declaration
+
+LOIS supports two class declaration forms.
 
 ```lois
 character class has
 
-attributes = name, health, attack, alive
+attributes = name, health, attack
 
 end class
 ```
 
-and:
+Alternative:
 
 ```lois
 class character has
 
-attributes = name, health, attack, alive
+attributes = name, health, attack
 
 end class
 ```
 
-Both declare a class named `character`. `end class` closes the class declaration. Whitespace and indentation are visual formatting only; they do not determine scope.
+Both declare a class named `character`.
 
-## 3. Class attributes
+`end class` closes the declaration. Indentation is visual formatting and does not determine scope.
 
-Class attributes are shared values associated with the class rather than stored separately on every instance. The declaration form is:
+## 3. Instance Attributes
+
+Declare instance attributes using:
 
 ```lois
-class attributes =
-total_characters = 0
+attributes = name, health, attack, alive
 ```
 
-The intended access form is:
+Each object receives its own instance attributes.
+
+Inside a constructor or method, `self` refers to the current object.
 
 ```lois
-output is Character.total_characters
-```
-
-A change to a class attribute should update the shared value visible through the class and its instances, according to the final lookup rules.
-
-## 4. Instance attributes
-
-The agreed declaration is simply:
-
-```lois
-attributes = name, health, max_health, attack, alive
-```
-
-The word `instance` is intentionally omitted because the class declaration already makes the meaning clear. Each constructed object receives its own values for these attributes.
-
-Inside a constructor or method, `self` refers to the current object:
-
-```lois
+self.name is name
 self.health = 100
 self.alive is True
 ```
 
-An object's member is accessed through the object name:
+Access and modify object attributes through dot notation:
 
 ```lois
-output is player.health
+output is player.name
+output = player.health
+
+player.health = 80
 ```
+
+## 4. Shared Class Attributes
+
+Class attributes are shared values associated with a class rather than independently stored on each instance.
+
+```lois
+character class has
+
+class attributes =
+total_characters = 0
+
+attributes = name
+
+constructor = self, name
+self.name is name
+total_characters += 1
+
+end class
+```
+
+Access shared attributes through their class:
+
+```lois
+output = Character.total_characters
+```
+
+Inherited shared attribute lookup is also supported.
 
 ## 5. Constructors
 
-A constructor initializes an object when it is created. Its declaration begins with:
+Constructors initialize objects when they are created.
+
+Syntax:
 
 ```lois
 constructor = self, name, health, attack
@@ -104,75 +129,133 @@ attributes = name, health, attack, alive
 constructor = self, name, health, attack
 self.name is name
 self.health = health
-self.attack is attack
+self.attack = attack
 self.alive is True
 
 end class
 ```
 
-`self` is the first parameter. The remaining parameters receive the values supplied to the class when constructing an object.
+The constructor receives `self` followed by its declared parameters.
 
-## 6. Creating objects
+## 6. Object Creation
 
-The intended construction syntax is a call using the class name:
+Objects are created by calling their class name.
 
 ```lois
 player is Character("Alex", 120, 25)
 enemy is Character("Enemy", 50, 10)
 ```
 
-Each object should maintain its own instance attributes. Assigning an object to another variable should preserve its identity rather than silently clone it:
+Each object has its own instance attributes.
+
+## 7. Object References and Aliases
+
+Object assignments preserve object identity.
 
 ```lois
-alias is player
+alex is Character("Alex", 100, 25)
+
+alias is (alex)
+
+alias.health = 80
+
+output = alex.health
 ```
 
-After this assignment, `alias` and `player` should refer to the same object.
+Output:
 
-## 7. Methods
+```text
+80
+```
 
-A method belongs to a class and receives `self` as its first parameter:
+Both variables refer to the same object. Changes through one reference are visible through the other.
+
+Object references can also be passed to methods and returned from methods.
+
+## 8. Methods
+
+Methods define behavior belonging to a class.
 
 ```lois
-method heal = self, amount
-self.health += amount
+method take_damage = self, amount
+self.health -= amount
 ```
 
-A method is called through an object:
+Call methods through an object:
 
 ```lois
-player.heal(20)
+player.take_damage(20)
 ```
 
-Methods should support normal LOIS expressions, assignments, conditionals, loops, collections, and `return` statements. A method's return value should be available to the calling expression; it should not be printed automatically.
+Methods support:
+- Object attributes.
+- Parameters.
+- Local variables.
+- Other methods.
+- Conditional statements.
+- Loops.
+- Collections.
+- Return statements.
+- Existing LOIS expressions and operators.
 
-## 8. Conditional instructions inside methods
+## 9. Method-Local Scope
 
-LOIS keeps its existing conditional style. Multiple `then` instructions belong to the conditional branch:
+Each OOP method invocation has its own variable scope.
+
+For example:
 
 ```lois
-if self.health <= 0
-then self.health = 0
-then self.alive is False
-then output is self.name " has been defeated!"
+method calculate = self
+temporary = 99
+self.health = temporary
 ```
 
-Each `then` introduces another instruction in the branch. Indentation does not determine the branch boundary.
+The variable `temporary` is removed when the method finishes.
 
-## 9. Returning from methods
+Nested method calls have independent scopes. An inner method can use the same variable name as its caller without overwriting the caller's local variable.
 
-Methods use LOIS's `return` instruction:
+Existing global variables retain their assignment behavior. Methods can modify existing global variables when they are not shadowed by a local variable or parameter.
+
+Method parameters are restored after execution, including when an existing variable has the same name.
+
+## 10. Return Values
+
+Methods use LOIS's `return` instruction.
 
 ```lois
-method is_alive = self
-return self.alive
+method get_health = self
+return self.health
 ```
 
-A bare `return` exits the current method without a value. A return inside a method should leave that method without accidentally terminating the whole program or printing the returned value.
+Returned values are available to the calling expression and are not automatically printed.
 
-## 10. Inheritance
+Supported and tested return types:
 
-A class can declare one parent using `from`:
+- Numbers.
+- Strings.
+- Booleans.
+- Collections.
+- Object references.
+
+Example:
+
+```lois
+health = player.get_health()
+output = health
+```
+
+For evaluated string and object-reference results, parentheses can be used with the `is` assignment form:
+
+```lois
+name is (alex.get_name())
+target is (holder.get_target())
+```
+
+Nested method calls, recursive methods and return-state restoration are also tested.
+
+## 11. Inheritance
+
+A class can inherit from one parent class using `from`.
 
 ```lois
 class player from character has
@@ -182,188 +265,224 @@ attributes = level, inventory, experience
 end class
 ```
 
-The child inherits the parent's declared attributes and available methods, subject to the final inheritance and override rules.
+The child inherits the parent's declared attributes and available methods.
 
-## 11. Parent constructors
+The child can also introduce its own attributes and methods.
 
-A child constructor can explicitly initialize its parent portion:
+Parent classes must be declared before their children are used.
+
+## 12. Parent Constructors
+
+A child constructor can explicitly invoke its parent constructor.
 
 ```lois
+class player from character has
+
+attributes = level, inventory
+
 constructor = self, name, health, attack, level
 parent constructor = name, health, attack
-self.level is level
+
+self.level = level
+self.inventory is {}
+
+end class
 ```
 
 The parent constructor initializes the inherited part of the same object. The child constructor then initializes its additional attributes.
 
-## 12. Collections and objects
+A child class without its own constructor can also use the inherited constructor path.
 
-Objects should work with LOIS's existing collection system. The intended syntax includes:
+## 13. Method Overriding
 
-```lois
-self.inventory is {}
-add item in self.inventory
-```
-
-Collections should be able to contain objects and preserve their identity.
-
-## 13. Complete design example
-
-This is the agreed syntax target. It is included to keep the language design in one place; it is **not yet a fully passing end-to-end test**.
+A child class can define a method with the same name as an inherited method.
 
 ```lois
-character class has
+base class has
 
-class attributes =
-total_characters = 0
-
-attributes = name, health, max_health, attack, alive
-
-constructor = self, name, health, attack
-self.name is name
-self.health = health
-self.max_health = health
-self.attack is attack
-self.alive is True
-total_characters += 1
-
-method take_damage = self, amount
-if not self.alive
-then return
-
-self.health -= amount
-
-if self.health <= 0
-then self.health = 0
-then self.alive is False
-then output is self.name " has been defeated!"
-
-method heal = self, amount
-if self.alive
-then self.health = min(self.max_health, self.health + amount)
-
-method attack_target = self, target
-if self.alive and target.alive
-then output is self.name " attacks " target.name "!"
-then target.take_damage(self.attack)
+method value = self
+return 1
 
 end class
 
+class child from base has
 
-class player from character has
+method value = self
+return 2
 
-attributes = level, inventory, experience
+end class
 
-constructor = self, name, health, attack, level
-parent constructor = name, health, attack
-self.level is level
+object is Child()
+output = object.value()
+```
+
+The child implementation is selected when the method is called on a child object.
+
+Other inherited methods remain accessible.
+
+## 14. Compound Assignment
+
+LOIS supports compound addition and subtraction:
+
+```lois
+self.health += amount
+self.health -= amount
+
+self.experience += amount
+```
+
+These operations work with object members as well as ordinary variables.
+
+## 15. Collections and Objects
+
+Objects can contain LOIS collections.
+
+```lois
+player class has
+
+attributes = inventory
+
+constructor = self
 self.inventory is {}
-self.experience is 0
 
 method add_item = self, item
 add item in self.inventory
 
-method gain_experience = self, amount
-self.experience += amount
-
-if self.experience >= 100
-then self.level += 1
-then self.experience -= 100
-then self.max_health += 20
-then self.health is self.max_health
-then output is self.name " leveled up!"
-
 end class
-
-
-player is Player("Alex", 120, 25, 1)
-enemy is Character("Enemy", 50, 10)
-
-player.attack_target(enemy)
-player.add_item("sword")
-player.gain_experience(120)
 ```
 
-## 14. Runtime architecture
+Usage:
 
-Native OOP is implemented inside the existing LOIS runtime.
+```lois
+alex is Player()
+alex.add_item("sword")
+alex.add_item("shield")
+
+output is alex.inventory
+```
+
+Output:
+
+```text
+{sword,shield}
+```
+
+Collections can also be returned from methods.
+
+## 16. Member-Based Output Concatenation
+
+LOIS output expressions can combine text and object member expressions without requiring explicit concatenation operators.
+
+```lois
+method announce_attack = self, target
+output is self.name " attacks " target.name "!"
+```
+
+Example output:
+
+```text
+Alex attacks Enemy!
+```
+
+## 17. Runtime Error Handling
+
+The implementation detects tested invalid OOP operations, including:
+
+- Calling an unknown method.
+- Accessing an unknown attribute.
+- Calling a method on a non-object.
+- Accessing a member on a non-object.
+- Supplying an incorrect method argument count.
+- Supplying an incorrect constructor argument count.
+- Using an undefined parent class.
+- Registering a duplicate class.
+
+## 18. Runtime Architecture
+
+Native OOP is implemented inside LOIS's existing C runtime.
 
 | Component | Responsibility |
 |---|---|
-| Lexer | Recognize member-access punctuation and operators used by OOP. |
-| Parser | Parse class declarations, attributes, constructors, methods, inheritance, and member expressions. |
-| AST | Retain class declarations and method/constructor bodies. |
-| Value system | Represent native object references and their members. |
-| Interpreter | Register classes, create instances, resolve members, and execute constructors and methods. |
-| Memory management | Release runtime-owned objects and their members safely. |
+| Lexer | Recognizes member-access punctuation and compound operators. |
+| Parser | Parses classes, constructors, methods, inheritance, members and calls. |
+| AST | Stores class declarations, attributes and method/constructor bodies. |
+| Value system | Represents native objects, members and object references. |
+| Interpreter | Handles registration, construction, member access, inheritance and method execution. |
+| Memory management | Tracks runtime-owned objects and releases their storage. |
 
-The current object-storage design uses a runtime-owned object registry. This keeps object references valid during a program run and avoids immediately freeing objects while aliases or member references still exist. A tracing garbage collector or more advanced lifetime model is a separate future improvement.
+The value system supports copying object references without cloning the objects.
 
-## 15. Implementation status
+Objects are currently owned by a runtime object registry and released during interpreter cleanup. This is not a tracing garbage collector or an individual object-destruction system.
 
-### Implemented and built
+## 19. Implementation Status
 
-- Native object value type and member storage.
-- Runtime-owned object registry and cleanup hook.
-- Object-reference copying in the value layer.
-- Lexer support for `.` member-access punctuation.
-- Lexer support for `+=` and `-=`.
-- Parser AST types for member access and method calls.
-- Parser support for multi-instruction `then` bodies.
-- Parser support for class declarations, class attributes, instance attributes, constructors, methods, inheritance declarations, and `parent constructor` syntax.
-- Parser support for standalone method-call statements and `add item in collection` syntax.
-- Native class construction foundation in the interpreter.
-- Basic class-level attribute storage and lookup.
-- Basic instance attribute initialization and member reading.
+**Native OOP Core: 100% Implemented.**
 
-### Verified so far
+Implemented functionality:
 
-A parser-only test containing the agreed class and child-class declarations completed with exit code `0`.
+- Native classes and objects.
+- Instance attributes.
+- Shared class attributes.
+- Constructors.
+- Parent constructors.
+- Object creation.
+- Object member access and mutation.
+- Object aliases and reference identity.
+- Methods and method calls.
+- Method-local variable scopes.
+- Nested method execution.
+- Recursive method calls.
+- Method return values.
+- Inheritance.
+- Inherited method lookup.
+- Method overriding.
+- Compound assignment on object members.
+- Collection insertion into object members.
+- Collection returns.
+- Member-based output concatenation.
+- Runtime error checks for tested invalid operations.
+- Runtime object registry and interpreter cleanup.
 
-A basic construction test completed with exit code `0` and produced:
+## 20. OOP Regression Tests
 
-```text
-name
-100
-True
-2
+LOIS has a dedicated OOP-only regression suite.
+
+Run it using:
+
+```bash
+cmake --build build-oop-native --parallel
+python3 tests/oop/run.py
 ```
 
-This verifies that the basic class-registration/construction path and the tested numeric, Boolean, and shared class-attribute operations ran. It also exposed an outstanding defect: the text constructor parameter in `self.name is name` produced the literal text `name`, rather than the supplied value `Alex`.
+The suite contains:
 
-### Not yet verified or complete
+| Test category | Tests |
+|---|---:|
+| OOP behavior | 22 |
+| Runtime error handling | 8 |
+| **Total** | **30** |
 
-- Correct text/string constructor parameter binding.
-- Complete object-member assignment, including all `is`, `=`, `+=`, and `-=` cases.
-- Method dispatch and method-body execution.
-- Correct nested method-call frames and `self` binding.
-- Parent-constructor execution and inherited constructor behavior.
-- Inherited method lookup and overriding/polymorphism.
-- Collection insertion and object references inside collections.
-- Method return propagation and nested calls.
-- Comprehensive object cleanup and memory-safety tests.
-- Regression tests across the existing LOIS test suite.
+Behavior tests cover construction, independent instances, member mutation, shared attributes, inheritance, parent constructors, overriding, nested calls, recursion, variable scopes, aliases, collections, output concatenation and return values.
 
-## 16. Development milestones
+Runtime-error tests cover invalid methods, missing attributes, argument-count errors, undefined inheritance, duplicate classes and invalid member access.
 
-1. Stabilize object construction, text/number/Boolean parameters, and member assignment.
-2. Implement method execution, `self`, return handling, and nested calls.
-3. Implement parent constructors and inherited methods.
-4. Implement overriding and polymorphic dispatch.
-5. Integrate objects with collections.
-6. Validate cleanup, error handling, and memory safety.
-7. Add dedicated OOP regression tests and run the existing LOIS regression suite.
+**Latest verified result: 30 passed, 0 failed.**
 
-## 17. Compatibility goal
+This result applies to the dedicated OOP suite. It is not a claim that every historical LOIS test is valid or that every possible runtime edge case has been tested.
 
-OOP must extend LOIS without breaking existing programs:
+## 21. Future Improvements
 
-- `is` and `=` retain their existing LOIS meanings.
-- `if`, `then`, `else`, and `but if` remain LOIS constructs.
-- `repeat`, `for`, `while`, `stop`, and `skip` remain available.
-- Sets remain native LOIS collections.
-- Existing function syntax remains unchanged.
-- No indentation-based language blocks are introduced.
-- Native OOP does not depend on Python.
+The agreed native OOP core is implemented. Future work can strengthen it through:
 
-**OOP is an extension of LOIS, not a replacement for LOIS.**
+- More extensive memory-safety and stress testing.
+- More comprehensive runtime diagnostics.
+- Additional object lifecycle controls.
+- A tracing garbage collector or alternative lifetime-management system.
+- More advanced inheritance and polymorphism capabilities.
+- Broader regression testing.
+
+These improvements extend the existing implementation; they do not change the completion status of the agreed native OOP core.
+
+---
+
+**Native OOP is part of LOIS itself. It extends the language without replacing its syntax, runtime identity or readability philosophy.**
