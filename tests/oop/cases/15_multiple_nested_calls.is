@@ -1,0 +1,19 @@
+calculator class has
+
+method increment = self, number
+return number + 1
+
+method double = self, number
+return number * 2
+
+method calculate = self, number
+first = self.increment(number)
+second = self.double(first)
+return second
+
+end class
+
+calc is Calculator()
+result = calc.calculate(4)
+
+output = result

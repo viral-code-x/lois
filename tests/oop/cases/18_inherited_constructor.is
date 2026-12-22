@@ -1,0 +1,17 @@
+character class has
+
+attributes = name, health
+
+constructor = self, name, health
+self.name is name
+self.health = health
+
+end class
+
+class player from character has
+end class
+
+alex is Player("Alex", 120)
+
+output is alex.name
+output = alex.health

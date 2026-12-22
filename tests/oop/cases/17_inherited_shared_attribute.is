@@ -1,0 +1,11 @@
+base class has
+
+class attributes =
+count = 42
+
+end class
+
+class child from base has
+end class
+
+output = Child.count

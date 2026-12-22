@@ -1,0 +1,16 @@
+character class has
+attributes = name, health
+
+constructor = self, name, health
+self.name is name
+self.health = health
+
+end class
+
+alex is Character("Alex", 100)
+enemy is Character("Enemy", 50)
+
+alex.health = 80
+
+output = alex.health
+output = enemy.health

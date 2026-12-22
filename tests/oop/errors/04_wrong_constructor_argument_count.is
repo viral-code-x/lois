@@ -1,0 +1,10 @@
+person class has
+
+attributes = name
+
+constructor = self, name
+self.name is name
+
+end class
+
+person_object is Person()

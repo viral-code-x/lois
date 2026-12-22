@@ -1,0 +1,16 @@
+person class has
+
+attributes = name
+
+constructor = self, name
+self.name is name
+
+method get_name = self
+return self.name
+
+end class
+
+alex is Person("Alex")
+name is (alex.get_name())
+
+output is name

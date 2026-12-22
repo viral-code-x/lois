@@ -1,0 +1,12 @@
+person class has
+attributes = name, age
+
+constructor = self, name, age
+self.name is name
+self.age = age
+
+end class
+
+alex is Person("Alex", 17)
+output is alex.name
+output = alex.age

@@ -1,0 +1,17 @@
+character class has
+
+class attributes =
+total_characters = 0
+
+attributes = name
+
+constructor = self, name
+self.name is name
+total_characters += 1
+
+end class
+
+alex is Character("Alex")
+enemy is Character("Enemy")
+
+output = Character.total_characters

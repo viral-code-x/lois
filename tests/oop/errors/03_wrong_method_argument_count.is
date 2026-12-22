@@ -1,0 +1,9 @@
+sample class has
+
+method ping = self
+return 1
+
+end class
+
+object is Sample()
+object.ping(10)

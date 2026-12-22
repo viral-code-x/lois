@@ -1,0 +1,25 @@
+character class has
+
+attributes = name, health
+
+constructor = self, name, health
+self.name is name
+self.health = health
+
+end class
+
+class player from character has
+
+attributes = level
+
+constructor = self, name, health, level
+parent constructor = name, health
+self.level = level
+
+end class
+
+alex is Player("Alex", 120, 3)
+
+output is alex.name
+output = alex.health
+output = alex.level

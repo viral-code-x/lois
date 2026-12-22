@@ -1,0 +1,19 @@
+character class has
+attributes = health
+
+constructor = self, health
+self.health = health
+
+method take_damage = self, amount
+self.health -= amount
+
+method heal = self, amount
+self.health += amount
+
+end class
+
+player is Character(100)
+player.take_damage(30)
+player.heal(10)
+
+output = player.health

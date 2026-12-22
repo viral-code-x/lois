@@ -1,0 +1,13 @@
+calculator class has
+
+method factorial = self, number
+if number <= 1
+then return 1
+
+result = self.factorial(number - 1)
+return number * result
+
+end class
+
+calc is Calculator()
+output = calc.factorial(6)

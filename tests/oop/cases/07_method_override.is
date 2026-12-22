@@ -1,0 +1,24 @@
+base class has
+
+method value = self
+return 1
+
+method inherited_value = self
+return 3
+
+end class
+
+class child from base has
+
+method value = self
+return 2
+
+end class
+
+object is Child()
+
+answer = object.value()
+inherited = object.inherited_value()
+
+output = answer
+output = inherited

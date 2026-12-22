@@ -76,6 +76,7 @@ typedef struct
     char *name;
     Value value;
     int is_num;
+    int scope_depth;
 } Variable;
 
 static Variable variables[MAX_VARIABLES];
@@ -104,6 +105,7 @@ static RuntimeClass *active_class = NULL;
 static ValueObject *active_instance = NULL;
 
 static int callable_depth = 0;
+static int active_oop_scope_depth = 0;
 static int return_active = 0;
 static Value callable_return_value = { .type = VALUE_NONE };
 
@@ -224,19 +226,32 @@ static void free_functions(void)
 
 static int variable_count = 0;
 
-static Variable *find_variable(const char *name)
+static Variable *find_variable_in_scope(
+    const char *name,
+    int scope_depth
+)
 {
-    for (int i = 0; i < variable_count; i++)
+    for (int i = variable_count - 1; i >= 0; i--)
     {
         if (
-            strcmp(
-                variables[i].name,
-                name
-            ) == 0
+            variables[i].scope_depth == scope_depth &&
+            strcmp(variables[i].name, name) == 0
         )
-        {
             return &variables[i];
-        }
+    }
+
+    return NULL;
+}
+
+static Variable *find_variable(const char *name)
+{
+    for (int i = variable_count - 1; i >= 0; i--)
+    {
+        if (
+            variables[i].scope_depth <= active_oop_scope_depth &&
+            strcmp(variables[i].name, name) == 0
+        )
+            return &variables[i];
     }
 
     return NULL;
@@ -608,25 +623,27 @@ static void set_variable(
 )
 {
     Variable *existing =
-        find_variable(name);
+        find_variable_in_scope(name, active_oop_scope_depth);
+
+    if (!existing && active_oop_scope_depth > 0)
+    {
+        Variable *visible = find_variable(name);
+
+        if (visible && visible->scope_depth == 0)
+            existing = visible;
+    }
 
     if (existing)
     {
         value_free(&existing->value);
-
         existing->value = value;
         existing->is_num = is_num;
-
         return;
     }
 
     if (variable_count >= MAX_VARIABLES)
     {
-        fprintf(
-            stderr,
-            "LOIS: too many variables\n"
-        );
-
+        fprintf(stderr, "LOIS: too many variables\n");
         exit(1);
     }
 
@@ -640,12 +657,9 @@ static void set_variable(
     }
 
     variables[variable_count].name = name_copy;
-
-    variables[variable_count].value =
-        value;
-
-    variables[variable_count].is_num =
-        is_num;
+    variables[variable_count].value = value;
+    variables[variable_count].is_num = is_num;
+    variables[variable_count].scope_depth = active_oop_scope_depth;
 
     variable_count++;
 }
@@ -2466,22 +2480,22 @@ static void register_runtime_class(Statement *statement)
     active_class = previous_class;
 }
 
-static void remove_oop_parameter(const char *name)
+
+static void remove_oop_scope_variables(int scope_depth)
 {
-    Variable *variable = find_variable(name);
+    for (int i = variable_count - 1; i >= 0; i--)
+    {
+        if (variables[i].scope_depth != scope_depth)
+            continue;
 
-    if (!variable)
-        return;
+        free(variables[i].name);
+        value_free(&variables[i].value);
 
-    int index = (int)(variable - variables);
+        for (int j = i; j < variable_count - 1; j++)
+            variables[j] = variables[j + 1];
 
-    free(variable->name);
-    value_free(&variable->value);
-
-    for (int n = index; n < variable_count - 1; n++)
-        variables[n] = variables[n + 1];
-
-    variable_count--;
+        variable_count--;
+    }
 }
 
 static Value execute_oop_callable(
@@ -2530,6 +2544,20 @@ static Value execute_oop_callable(
         }
     }
 
+    int previous_oop_scope_depth = active_oop_scope_depth;
+
+    if (active_oop_scope_depth == INT_MAX)
+    {
+        for (int n = 0; n < parameter_count; n++)
+            value_free(&call_values[n]);
+
+        free(call_values);
+        set_runtime_error(origin, "maximum OOP scope depth exceeded");
+        return value_none();
+    }
+
+    active_oop_scope_depth++;
+
     Function frame = {0};
     frame.name = owner->declaration->name;
     frame.parameters = parameters;
@@ -2550,6 +2578,7 @@ static Value execute_oop_callable(
             value_free(&call_values[n]);
 
         free(call_values);
+        active_oop_scope_depth = previous_oop_scope_depth;
         set_runtime_error(origin, "could not prepare constructor parameters");
         return value_none();
     }
@@ -2593,8 +2622,9 @@ static Value execute_oop_callable(
         ? value_copy(&callable_return_value)
         : value_none();
 
-    for (int n = 0; n < parameter_count; n++)
-        remove_oop_parameter(parameters[n]);
+    remove_oop_scope_variables(active_oop_scope_depth);
+
+    active_oop_scope_depth = previous_oop_scope_depth;
 
     restore_function_parameters(saved, saved_count);
     free(saved);
@@ -4393,6 +4423,7 @@ void interpreter_run(Statement *program)
     active_class = NULL;
     active_instance = NULL;
     callable_depth = 0;
+    active_oop_scope_depth = 0;
     return_active = 0;
 
     value_free(&callable_return_value);
@@ -4417,6 +4448,7 @@ void interpreter_run(Statement *program)
     runtime_class_count = 0;
     active_class = NULL;
     active_instance = NULL;
+    active_oop_scope_depth = 0;
 
     free_functions();
 }

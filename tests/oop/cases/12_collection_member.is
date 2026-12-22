@@ -1,0 +1,17 @@
+player class has
+
+attributes = inventory
+
+constructor = self
+self.inventory is {}
+
+method add_item = self, item
+add item in self.inventory
+
+end class
+
+alex is Player()
+alex.add_item("sword")
+alex.add_item("shield")
+
+output is alex.inventory

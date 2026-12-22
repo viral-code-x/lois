@@ -1,0 +1,16 @@
+character class has
+
+attributes = name
+
+constructor = self, name
+self.name is name
+
+method announce_attack = self, target
+output is self.name " attacks " target.name "!"
+
+end class
+
+alex is Character("Alex")
+enemy is Character("Enemy")
+
+alex.announce_attack(enemy)

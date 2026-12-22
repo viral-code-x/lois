@@ -1,0 +1,8 @@
+sample class has
+
+attributes = name
+
+end class
+
+object is Sample()
+output = object.missing

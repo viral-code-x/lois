@@ -1,0 +1,4 @@
+class child from missing_parent has
+end class
+
+object is Child()

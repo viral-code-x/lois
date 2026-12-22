@@ -1,0 +1,14 @@
+amount = 5
+
+calculator class has
+
+method calculate = self, amount
+return amount * 2
+
+end class
+
+calc is Calculator()
+result = calc.calculate(9)
+
+output = result
+output = amount

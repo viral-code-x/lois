@@ -1,0 +1,15 @@
+math_probe class has
+
+method inner = self, number
+return number + 1
+
+method outer = self, number
+intermediate = self.inner(number)
+return intermediate * 2
+
+end class
+
+math_object is Math_probe()
+result = math_object.outer(4)
+
+output = result

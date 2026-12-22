@@ -1,0 +1,23 @@
+scope_test class has
+
+attributes = marker
+
+constructor = self
+self.marker = 0
+
+method inner = self
+temporary = 2
+self.marker = temporary
+
+method outer = self
+temporary = 1
+self.inner()
+return temporary
+
+end class
+
+object is Scope_test()
+result = object.outer()
+
+output = result
+output = object.marker

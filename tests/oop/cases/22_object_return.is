@@ -1,0 +1,26 @@
+character class has
+
+attributes = name
+
+constructor = self, name
+self.name is name
+
+end class
+
+holder class has
+
+attributes = target
+
+constructor = self, target
+self.target is target
+
+method get_target = self
+return self.target
+
+end class
+
+alex is Character("Alex")
+holder_object is Holder(alex)
+
+result is (holder_object.get_target())
+output is result.name

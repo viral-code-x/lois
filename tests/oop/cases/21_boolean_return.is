@@ -1,0 +1,19 @@
+character class has
+
+attributes = health
+
+constructor = self, health
+self.health = health
+
+method is_alive = self
+if self.health > 0
+then return True
+return False
+
+end class
+
+alex is Character(100)
+enemy is Character(0)
+
+output = alex.is_alive()
+output = enemy.is_alive()
